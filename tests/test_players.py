@@ -152,3 +152,14 @@ def test_apple_only_dependencies_are_marked_darwin():
     for name in ("mlx", "laya-mlx"):
         (dep,) = [d for d in deps if d.split(">")[0].split("=")[0].split(";")[0].strip() == name]
         assert "sys_platform == 'darwin'" in dep, dep
+
+
+def test_default_stockfish_env_then_path_then_homebrew(monkeypatch, tmp_path):
+    exe = tmp_path / "sf"
+    monkeypatch.setenv("STOCKFISH", str(exe))
+    assert pl.default_stockfish() == str(exe)
+    monkeypatch.delenv("STOCKFISH")
+    monkeypatch.setattr(pl.shutil, "which", lambda name: "/usr/local/bin/stockfish" if name == "stockfish" else None)
+    assert pl.default_stockfish() == "/usr/local/bin/stockfish"
+    monkeypatch.setattr(pl.shutil, "which", lambda name: None)
+    assert pl.default_stockfish() == "/opt/homebrew/bin/stockfish"

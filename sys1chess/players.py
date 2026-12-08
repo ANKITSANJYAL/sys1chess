@@ -1,6 +1,8 @@
 """Players for arena_sim, bench and play: a System One checkpoint (Laya), Stockfish at a skill
 level, the random mover and a human at the terminal."""
 import importlib.util
+import os
+import shutil
 import sys
 import warnings
 from pathlib import Path
@@ -10,7 +12,12 @@ import chess.engine
 
 from .arena_sim import RandomPlayer, Resign
 
-DEFAULT_STOCKFISH = "/opt/homebrew/bin/stockfish"
+HOMEBREW_STOCKFISH = "/opt/homebrew/bin/stockfish"
+
+
+def default_stockfish() -> str:
+    """$STOCKFISH, else `stockfish` on PATH (the Runpod pod), else the Homebrew path (the Mac)."""
+    return os.environ.get("STOCKFISH") or shutil.which("stockfish") or HOMEBREW_STOCKFISH
 
 __all__ = ["RandomPlayer", "Resign", "StockfishPlayer", "HumanPlayer", "LayaPlayer", "JuliaPlayer",
            "make_player", "pick_device", "laya_backend"]
@@ -52,7 +59,7 @@ class StockfishPlayer(_Closing):
     def __init__(self, skill: int, path: str | None = None, nodes: int = 50_000, name: str | None = None):
         self.skill, self.nodes = skill, nodes
         self.name = name or self.name_for(skill)
-        self.engine = chess.engine.SimpleEngine.popen_uci(path or DEFAULT_STOCKFISH)
+        self.engine = chess.engine.SimpleEngine.popen_uci(path or default_stockfish())
         self.engine.configure({"Threads": 1, "Hash": 16, "Skill Level": skill})
 
     @staticmethod

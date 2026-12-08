@@ -165,5 +165,28 @@ Goal: a fine-tuned System One decision model (Laya first, Julia-1 later) that pi
   - `mlx` and `laya-mlx` are macOS-only in pyproject. The Linux lock resolves torch 2.15 with CUDA 13
     wheels, so the pod needs a host with CUDA >= 13.0.
   - 121 tests pass.
-- Next: write `scripts/runpod_setup.sh`, finish v2, create the pod, run, copy `runs/` back,
-  terminate the pod.
+- Pod scripts in `scripts/runpod/`:
+  - `push.sh <ip> <port>` (Mac): rsyncs the git-tracked code and `data/v{1,2}` over SSH with
+    `~/.ssh/runpod_ed25519` (already registered on the account). Uses openrsync-compatible flags.
+  - `setup.sh` (pod):
+    - installs uv, rsync and tmux;
+    - installs Stockfish 19 from the official `sf_19` linux-x86-64-universal asset, sha256
+      `9defc0d4…611f`, checked before use;
+    - runs `uv sync --frozen` and checks that CUDA is available;
+    - runs `fetch_models.py`, which downloads only the files listed in `models.lock.json` at the
+      pinned revisions and checks every file's sha256 against the Mac copies;
+    - checks that the data is present, runs the full test suite, and writes `runs/.setup-ok`.
+  - `run.sh [start|status]` (pod): two resumable lanes under nohup/setsid.
+    - Train lane: v1-first, then v2-first, 3 epochs each.
+    - Bench lane: four baselines into `runs/baseline`, then `sys1chess-v1` and `sys1chess-v2` into
+      `runs/eval`, all on the v1 test split.
+    - Benches share the GPU with training, so their latency figures are measured under load.
+  - `pull.sh <ip> <port>` (Mac): rsyncs `runs/` back and rebuilds `docs/RESULTS.md`.
+- Julia-1's CUDA path (`julia/cuda.py`) was read before use: it only sets torch flags (bf16, TF32,
+  seeds) and loads no native code.
+- Fixes (TDD):
+  - Stockfish path: `$STOCKFISH`, then `stockfish` on PATH, then Homebrew.
+  - `write_results` now reads only bench JSONs (files with `games`), so `runs/<run>/training.json`
+    no longer breaks `docs/RESULTS.md`.
+  - 123 tests pass.
+- Next: finish v2, check v1-test/v2-train overlap, create the pod, push, setup, run, pull, terminate.

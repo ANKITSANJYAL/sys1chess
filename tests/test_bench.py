@@ -99,3 +99,19 @@ def test_results_markdown_lists_every_run(tmp_path):
             "ratings": {name: {"rating": 1400, "lo": 1300, "hi": 1500, "matches": 4, "provisional": True}}}))
     md = bn.results_markdown(tmp_path)
     assert "random" in md and "laya-td-base" in md and "0.210" in md and "stockfish-0" in md
+
+
+def test_results_ignore_non_bench_json(tmp_path):
+    """runs/<training run>/training.json must not be read as a bench result (it broke RESULTS.md)."""
+    runs, out = tmp_path / "runs", tmp_path / "RESULTS.md"
+    (runs / "v1-first").mkdir(parents=True)
+    (runs / "v1-first/training.json").write_text(json.dumps({"run_id": "v1-first", "best_epoch": 2}))
+    (runs / "eval").mkdir()
+    (runs / "eval/sys1chess-v1.json").write_text(json.dumps({
+        "name": "sys1chess-v1", "model": "laya:runs/v1-first/model",
+        "games": {"random": {"games": 2, "wins": 2, "draws": 0, "losses": 0, "score": 1.0,
+                             "score_lo": 0.34, "score_hi": 1.0, "win_brier": 0.1}},
+        "ratings": {}}))
+    bn.write_results(runs, out)
+    md = out.read_text()
+    assert "sys1chess-v1" in md and "`eval`" in md and "v1-first`" not in md

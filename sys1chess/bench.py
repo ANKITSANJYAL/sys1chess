@@ -175,8 +175,21 @@ def _f(x, nd=3):
     return "—" if x is None else f"{x:.{nd}f}"
 
 
+def _bench_results(run_dir: Path) -> list[dict]:
+    """The bench result files in a run folder (they have "games"); skips training.json and the like."""
+    out = []
+    for p in sorted(Path(run_dir).glob("*.json")):
+        try:
+            r = json.loads(p.read_text())
+        except (ValueError, OSError):
+            continue
+        if isinstance(r, dict) and "games" in r and "name" in r:
+            out.append(r)
+    return out
+
+
 def results_markdown(run_dir: Path) -> str:
-    runs = [json.loads(p.read_text()) for p in sorted(Path(run_dir).glob("*.json"))]
+    runs = _bench_results(run_dir)
     lines = [f"### `{Path(run_dir).name}`", "",
              "| Player | Positions | Top-1 (argmax) | Top-1 (sampled) | ACPL argmax | ACPL sampled | "
              "Blunders (sampled) | ECE | First-option bias (pts) | Median ms |",
@@ -231,7 +244,7 @@ How to read it:
 
 def write_results(runs_root: Path, out: Path):
     sections = [results_markdown(d) for d in sorted(Path(runs_root).iterdir())
-                if d.is_dir() and any(d.glob("*.json"))]
+                if d.is_dir() and _bench_results(d)]
     out.write_text(RESULTS_HEADER + "\n".join(sections))
 
 
