@@ -49,7 +49,9 @@ def random_positions(n_games, seed, per_game=3, plies=60):
 
 
 WIDE_FEN = "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 6 5"    # > 20 moves
-NARROW_FEN = "8/5pk1/6p1/3R4/8/6P1/r4PK1/8 w - - 0 40"                               # <= 20 moves
+NARROW_FEN = "6k1/5ppp/8/8/3N4/8/5PPP/6K1 w - - 0 30"                               # 16 moves
+assert chess.Board(WIDE_FEN).legal_moves.count() > 20
+assert 2 < chess.Board(NARROW_FEN).legal_moves.count() <= 20
 
 
 def pos_from_fen(fen, game="g"):
@@ -332,6 +334,16 @@ def test_build_meta_reports_mix(built):
     assert sum(meta["counts"]["positions"].values()) == 400
     assert set(meta["phases"]) <= {"opening", "middlegame", "endgame"}
     assert meta["config"]["teacher"]["label_temperature"] == 0.03
+
+
+def test_label_positions_with_stockfish_pool_matches_single_process(dcfg, stockfish_path):
+    dcfg["teacher"].update(stockfish=stockfish_path, depth=6)
+    positions = random_positions(3, seed=9, per_game=1)
+    one = ds.label_positions(positions, dcfg, workers=1)
+    two = ds.label_positions(positions, dcfg, workers=2)
+    for p, a, b in zip(positions, one, two):
+        assert set(a.values) == {p.board().san(m) for m in p.board().legal_moves}
+        assert a.values == b.values and a.win_prob == b.win_prob      # deterministic across processes
 
 
 def test_cli_args():

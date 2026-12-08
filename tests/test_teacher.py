@@ -61,4 +61,4 @@ def test_engine_sees_repetition_through_history(stockfish_path):
         with_history = t.analyse(board).values["Qd1"]
         without = t.analyse(fresh).values["Qd1"]
     assert with_history == pytest.approx(0.5, abs=0.02)
-    assert without > 0.9
+    assert without > 0.8

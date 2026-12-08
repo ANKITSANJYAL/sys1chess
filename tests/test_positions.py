@@ -82,7 +82,7 @@ def test_sample_game_positions_skips_forced_and_finished(dcfg):
 
 def test_position_board_replays_history():
     p = ps.Position("g", "test", chess.STARTING_FEN, ["e2e4", "e7e5"])
-    assert p.board().fen() == "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2"
+    assert p.board().fen() == "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
     assert p.ply == 2 and len(p.board().move_stack) == 2
 
 
