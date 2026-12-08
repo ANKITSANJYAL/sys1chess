@@ -71,3 +71,18 @@ def test_laya_player_answers_every_option_and_the_win_question(fmt):
         assert 0.0 <= w <= 1.0
         g = ar.play_game(p, pl.RandomPlayer(), fmt, seed="laya", max_plies=6)
         assert g["plies"] == 6
+
+
+JULIA = Path(__file__).parents[1] / "data/models/julia-1"
+
+
+@pytest.mark.skipif(not JULIA.exists(), reason="Julia-1 not downloaded (see docs/RESULTS.md)")
+def test_julia_player_answers_every_option_and_the_win_question(fmt):
+    board = chess.Board("6k1/5ppp/8/8/3N4/8/5PPP/6K1 w - - 0 30")
+    qs = {"move": bt.move_question(bt.option_labels(board), fmt)}
+    with pl.make_player(f"julia:{JULIA}", name="julia-1") as p:
+        assert p.name == "julia-1" and p.asks_questions
+        out = p.answer(bt.state_text(board, fmt), qs)
+        assert set(out["move"]) == set(qs["move"]["criteria"])
+        assert sum(out["move"].values()) == pytest.approx(1.0, abs=1e-6)
+        assert 0.0 <= p.win(bt.state_text(board, fmt), bt.win_question(board, fmt)) <= 1.0

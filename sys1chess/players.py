@@ -1,5 +1,6 @@
 """Players for arena_sim, bench and play: a System One checkpoint (Laya), Stockfish at a skill
 level, the random mover and a human at the terminal."""
+import sys
 import warnings
 from pathlib import Path
 
@@ -10,7 +11,8 @@ from .arena_sim import RandomPlayer, Resign
 
 DEFAULT_STOCKFISH = "/opt/homebrew/bin/stockfish"
 
-__all__ = ["RandomPlayer", "Resign", "StockfishPlayer", "HumanPlayer", "LayaPlayer", "make_player"]
+__all__ = ["RandomPlayer", "Resign", "StockfishPlayer", "HumanPlayer", "LayaPlayer", "JuliaPlayer",
+           "make_player"]
 
 
 class _Closing:
@@ -106,8 +108,37 @@ class LayaPlayer(_Closing):
         self.agent = None
 
 
+class JuliaPlayer(_Closing):
+    """Supersonic Labs' Julia-1 (SupersonicLabs/Julia-1 on Hugging Face), through the plain-torch
+    TransformerEngine in the checkpoint's own `julia` package. Its `load_model` goes through a
+    router with native code, which is not used (or downloaded). The checkpoint folder is appended
+    LAST to sys.path so nothing in it can shadow an installed module. Note: Julia's typed API shows
+    the model only the option descriptions ("knight g1-f3"), not "key: description"."""
+    asks_questions = True
+
+    def __init__(self, path, name: str | None = None, device: str = "mps"):
+        root = Path(path).resolve()
+        self.name = name or root.name
+        if str(root) not in sys.path:
+            sys.path.append(str(root))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            from julia.inference import TransformerEngine
+            self.engine = TransformerEngine(str(root), device=device)
+
+    def answer(self, state, questions):
+        out = self.engine.predict(state=state, questions=questions)["answers"]
+        return {qid: dict(out[qid]["probabilities"]) for qid in questions}
+
+    def win(self, state, question):
+        return float(self.engine.predict(state=state, questions={"win": question})["answers"]["win"]["noul"])
+
+    def close(self):
+        self.engine = None
+
+
 def make_player(spec: str, stockfish_path: str | None = None, name: str | None = None):
-    """random | human | stockfish:<skill> | laya:<checkpoint dir> | <checkpoint dir>"""
+    """random | human | stockfish:<skill> | laya:<dir> | julia:<dir> | <Laya checkpoint dir>"""
     kind, _, arg = spec.partition(":")
     if spec == "random":
         return RandomPlayer(name or "random")
@@ -117,6 +148,8 @@ def make_player(spec: str, stockfish_path: str | None = None, name: str | None =
         return StockfishPlayer(int(arg), path=stockfish_path, name=name)
     if kind == "laya":
         return LayaPlayer(arg, name=name)
+    if kind == "julia":
+        return JuliaPlayer(arg, name=name)
     if Path(spec).is_dir():
         return LayaPlayer(spec, name=name)
     raise ValueError(f"unknown player {spec!r}: use random, human, stockfish:<0-20> or laya:<dir>")
