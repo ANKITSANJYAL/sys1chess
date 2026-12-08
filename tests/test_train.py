@@ -88,3 +88,41 @@ def test_train_config_uses_the_planned_recipe():
     assert cfg.loss == "soft-ce" and cfg.shuffle_options == ("choice",)
     assert cfg.gradient_checkpointing is True and cfg.epochs == args.epochs
     assert str(args.base).endswith("laya-typed-decisions")
+
+
+# --- CUDA (Runpod) -----------------------------------------------------------------------------
+
+class _FakeCudaTorch:
+    def __init__(self):
+        self.precision = []
+        self.cuda = type("C", (), {"max_memory_allocated": staticmethod(lambda *a: 3 * 2 ** 30),
+                                   "max_memory_reserved": staticmethod(lambda *a: 4 * 2 ** 30)})
+
+    def set_float32_matmul_precision(self, p):
+        self.precision.append(p)
+
+
+def test_peak_device_memory_per_backend():
+    t = _FakeCudaTorch()
+    assert tr.peak_device_memory("cuda", sampled_peak=0, torch=t) == {
+        "peak_device_gb": 3.0, "peak_device_reserved_gb": 4.0, "peak_device_metric": "cuda max_memory_allocated"}
+    assert tr.peak_device_memory("mps", sampled_peak=5 * 2 ** 30, torch=t) == {
+        "peak_device_gb": 5.0, "peak_device_metric": "mps driver_allocated_memory (sampled)"}
+    assert tr.peak_device_memory("cpu", sampled_peak=0, torch=t) == {"peak_device_gb": None,
+                                                                       "peak_device_metric": "cpu"}
+
+
+def test_tf32_on_cuda_only_and_optional():
+    t = _FakeCudaTorch()
+    assert tr.configure_matmul("cuda", tf32=True, torch=t) is True and t.precision == ["high"]
+    t = _FakeCudaTorch()
+    assert tr.configure_matmul("cuda", tf32=False, torch=t) is False and t.precision == []
+    assert tr.configure_matmul("mps", tf32=True, torch=t) is False and t.precision == []
+    assert tr.parse_args([]).tf32 is True and tr.parse_args(["--no-tf32"]).tf32 is False
+
+
+def test_summary_reports_device_memory_and_tf32():
+    import inspect
+    src = inspect.getsource(tr.main)
+    assert "peak_device_memory(" in src and "configure_matmul(" in src and "tf32" in src
+    assert "peak_mps_driver_gb" not in src

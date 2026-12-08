@@ -86,3 +86,60 @@ def test_julia_player_answers_every_option_and_the_win_question(fmt):
         assert set(out["move"]) == set(qs["move"]["criteria"])
         assert sum(out["move"].values()) == pytest.approx(1.0, abs=1e-6)
         assert 0.0 <= p.win(bt.state_text(board, fmt), bt.win_question(board, fmt)) <= 1.0
+
+
+# --- CUDA / Linux support (Runpod) -------------------------------------------------------------
+
+class _FakeTorch:
+    def __init__(self, cuda, mps):
+        self.cuda = type("C", (), {"is_available": staticmethod(lambda: cuda)})
+        self.backends = type("B", (), {"mps": type("M", (), {"is_available": staticmethod(lambda: mps)})})
+
+
+def test_pick_device_prefers_cuda_then_mps_then_cpu():
+    assert pl.pick_device(_FakeTorch(cuda=True, mps=True)) == "cuda"
+    assert pl.pick_device(_FakeTorch(cuda=False, mps=True)) == "mps"
+    assert pl.pick_device(_FakeTorch(cuda=False, mps=False)) == "cpu"
+
+
+def test_laya_backend_is_mlx_only_on_macos_with_laya_mlx():
+    assert pl.laya_backend(platform="darwin", has_mlx=True) == "mlx"
+    assert pl.laya_backend(platform="darwin", has_mlx=False) == "torch"
+    assert pl.laya_backend(platform="linux", has_mlx=True) == "torch"
+
+
+def test_make_player_laya_backend_specs(monkeypatch):
+    seen = []
+
+    class Rec:
+        def __init__(self, path, name=None, backend="auto", device="auto"):
+            seen.append((str(path), backend))
+
+    monkeypatch.setattr(pl, "LayaPlayer", Rec)
+    pl.make_player("laya:m1")
+    pl.make_player("laya-torch:m2")
+    pl.make_player("laya-mlx:m3")
+    assert seen == [("m1", "auto"), ("m2", "torch"), ("m3", "mlx")]
+
+
+def test_model_players_default_to_auto_device():
+    import inspect
+    for cls in (pl.LayaPlayer, pl.JuliaPlayer):
+        assert inspect.signature(cls.__init__).parameters["device"].default == "auto"
+    assert inspect.signature(pl.LayaPlayer.__init__).parameters["backend"].default == "auto"
+
+
+@pytest.mark.skipif(not BASE.exists(), reason="base checkpoint not downloaded (see docs/RESULTS.md)")
+def test_torch_backend_matches_mlx(fmt):
+    """The pod runs Laya through torch on CUDA; the Mac through laya_mlx. Same answers, within noise."""
+    import sys
+    board = chess.Board("6k1/5ppp/8/8/3N4/8/5PPP/6K1 w - - 0 30")
+    state, qs = bt.state_text(board, fmt), {"move": bt.move_question(bt.option_labels(board), fmt)}
+    with pl.make_player(f"laya-torch:{BASE}") as t:
+        assert t.backend == "torch"
+        pt = t.answer(state, qs)["move"]
+        assert sum(pt.values()) == pytest.approx(1.0, abs=1e-6)
+    if sys.platform == "darwin":
+        with pl.make_player(f"laya-mlx:{BASE}") as m:
+            pm = m.answer(state, qs)["move"]
+        assert max(abs(pt[k] - pm[k]) for k in pt) < 0.01
