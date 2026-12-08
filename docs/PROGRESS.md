@@ -56,3 +56,35 @@ Goal: a fine-tuned System One decision model (Laya first, Julia-1 later) that pi
 
 **Not done / notes**
 - No code written. Nothing committed.
+
+---
+
+## Step 3: Dataset milestone (2026-12-08). Smoke run done, 20k run not started
+
+**Did** (TDD, branch `m2-dataset`; RED `90d02dc`, GREEN `e0e0e5e`; evidence in [tdd/dataset.tdd.md](tdd/dataset.tdd.md))
+- Set up the uv project with Python 3.12, `chess` and `zstandard`, and pytest + pytest-cov for development.
+- Added `sys1chess/chess_v1.toml`: the arena format, with every placeholder flagged UNKNOWN. Added `sys1chess/dataset.toml`: generation settings, including `teacher.label_temperature`.
+- Wrote four modules:
+  - `board_text.py`: state text, option labels, grouping, questions;
+  - `teacher.py`: Stockfish scoring all legal moves, soft labels, P(win) from WDL;
+  - `positions.py`: Lichess streaming and sampling, self-play;
+  - `dataset.py`: splits, duplicate cap, phase quotas, rows, JSONL, CLI.
+- Fetched 42 arena exports and turned them into a test fixture, `tests/fixtures/arena_exports.json.gz`.
+- **This resolved two RECON UNKNOWNs from real data:**
+  - castling is `king e1-g1, castles kingside` / `castles queenside`;
+  - en passant is `captures pawn en passant`;
+  - "repeats position" means the position has occurred before in the game.
+- 63 tests pass, with 91% coverage.
+- Smoke run: `uv run python -m sys1chess.dataset --positions 2000 --out data/smoke`.
+  - Took 92 s.
+  - 2,000 positions: 1,200 from Lichess (Nov 2026, the first 1,920 games streamed, about 3 MB) and 800 from self-play.
+  - 3,680 rows: 405 full, 1,595 group, 1,595 final, 85 subset; 976 win questions.
+  - Phase mix: 423 opening, 943 middlegame, 634 endgame.
+  - Labels: on main rows, 91% of the mass is within 5 win-% points of the best move, and 0.02% is on blunders of 20 points or more.
+
+**Open issue, needs a decision**
+- Win probability saturates in decided positions. When one side is clearly winning (or losing), every move that keeps that outcome gets nearly equal probability, so the labels don't teach converting the win (or holding out). Example: row `p000150:full`, where the best move gets 0.085.
+- Proposed fix: add a small eval-based tiebreak in decided positions. It would be a config value.
+- Stockfish's WDL is calibrated for Stockfish-level play. The arena's weak players draw over 90% of games by the move limit, so a P(win) of 1.0 will score badly on Win Brier there. This matters for calibration later.
+
+**Projection for `--positions 20000`**: about 15 minutes, about 37k rows, about 47k training sequences per epoch.
