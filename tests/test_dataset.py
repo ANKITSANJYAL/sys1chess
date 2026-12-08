@@ -24,7 +24,8 @@ def fake_analyse(board):
     for m in board.legal_moves:
         h = hashlib.sha256((key + m.uci()).encode()).digest()
         values[board.san(m)] = h[0] / 255
-    return Analysis(values=values, win_prob=(hashlib.sha256(key.encode()).digest()[0]) / 255)
+    cp = {k: int((v - 0.5) * 800) for k, v in values.items()}
+    return Analysis(values=values, win_prob=(hashlib.sha256(key.encode()).digest()[0]) / 255, cp=cp)
 
 
 def random_positions(n_games, seed, per_game=3, plies=60):
@@ -168,6 +169,18 @@ def test_subset_rows_appear_at_configured_rate(dcfg, fmt):
     assert 2 <= len(sub[0]["questions"]["move"]["criteria"]) < chess.Board(NARROW_FEN).legal_moves.count()
     dcfg["rows"]["subset_rate"] = 0.0
     assert not [r for r in rows_for(NARROW_FEN, dcfg, fmt) if r["meta"]["kind"] == "subset"]
+
+
+def test_rows_carry_history_and_centipawns_for_the_bench(dcfg, fmt):
+    p = random_positions(5, seed=11)[0]
+    p.split = "train"
+    a = fake_analyse(p.board())
+    rows = ds.make_rows(p, a, fmt, dcfg, random.Random(0), pos_id="x")
+    for r in rows:
+        assert r["meta"]["start_fen"] == p.start_fen and r["meta"]["history"] == p.history
+        assert r["meta"]["cp"] == a.cp
+        rebuilt = Position("x", "t", r["meta"]["start_fen"], r["meta"]["history"]).board()
+        assert bt.state_text(rebuilt, fmt) == r["state"]          # the exact position, history included
 
 
 # ---------------------------------------------------------------- rows: labels

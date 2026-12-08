@@ -13,6 +13,7 @@ import json
 import math
 import os
 import random
+import signal
 import sys
 import time
 from pathlib import Path
@@ -125,7 +126,9 @@ def make_rows(pos: Position, analysis: Analysis, fmt: dict, dcfg: dict, rng: ran
     best = max(full, key=full.get)
     base_meta = {**pos.meta, "source": pos.source, "fen": board.fen(), "ply": pos.ply,
                  "n_legal": len(opts), "pos_id": pos_id, "win_prob": round(p_win, 6), "best": best,
-                 "position_key": bt.position_key(board)}
+                 "position_key": bt.position_key(board),
+                 # For the bench: the exact position (history included) and every move's centipawns.
+                 "start_fen": pos.start_fen, "history": list(pos.history), "cp": dict(analysis.cp)}
     rows = []
 
     def add(kind: str, options: list, with_win: bool, arena_qid: str):
@@ -295,6 +298,9 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    # SIGTERM -> SystemExit, so `with Pool(...)` terminates its workers (and their Stockfish
+    # processes) instead of leaving them orphaned.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     args = parse_args(argv)
     dcfg = load_dataset_config(args.config)
     fmt = load_format()
