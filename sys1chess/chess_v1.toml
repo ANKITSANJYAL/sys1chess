@@ -1,0 +1,62 @@
+# Arena input format "chess/v1": the ONE place for everything the arena sends a model.
+#
+# CONFIRMED  = reproduced exactly from real arena exports
+#              (tests/fixtures/arena_exports.json.gz, 42 matches, 20,494 questions).
+# UNKNOWN    = the arena's real value is not public (docs/RECON.md §f). These are
+#              PLACEHOLDERS. When the admins confirm the real values, change them here,
+#              regenerate the dataset and retrain. Nothing else in the code holds format text.
+#
+# Option labels themselves (SAN key + "<piece> <from>-<to>, captures X [en passant],
+# castles kingside|queenside, check|mate, repeats position, promotes to X") are CONFIRMED
+# and live in board_text.py, tested against every option in the export fixture.
+
+[move]
+# CONFIRMED: one question "move" when legal moves <= max_options; above that, round 1 asks
+# move.0 .. move.{k-1} over k = ceil(n/max_options) balanced groups (first groups take the
+# extra), and round 2 asks "move" over the group winners.
+question_id = "move"
+group_question_prefix = "move."
+max_options = 20
+
+# UNKNOWN: placeholder wording of the move question.
+instructions = "Choose your next move."
+
+# UNKNOWN: how an option reaches the model. "key_and_text" = criteria {SAN: text}, which Laya
+# renders as "Nf3: knight g1-f3" (vendor/laya/laya/common.py render_options).
+# "text_only" = criteria is a list of texts ["knight g1-f3", ...], keyed by the text.
+render = "key_and_text"
+
+# Hedge (not an arena fact): a share of training rows uses one of these phrasings, so the
+# model is not brittle to the real wording we cannot see. dataset.toml sets the share.
+instruction_variants = [
+    "Pick the move to play now.",
+    "Which move do you play?",
+    "Choose one of the legal moves.",
+]
+
+[win]
+# UNKNOWN: question id, type and wording of the "you win this game" question. The arena UI
+# says "you win this game"; the match page labels the answer "Black wins", so the real text
+# may name the side. A single probability per answer suggests a noul (yes/no) question.
+question_id = "win"
+type = "noul"
+instructions = "You win this game."
+instruction_variants = [
+    "Will you win this game?",
+    "{side} wins this game.",
+]
+
+[state]
+# UNKNOWN: the arena's state text. Placeholder: facts the engine already knows, never advice
+# (the snake.py convention). Fields: {side} {fullmove} {fen} {board} {last_move} {castling} {check}
+template = """Chess. You play {side}. Move {fullmove}, {side} to move.
+FEN: {fen}
+Board (White at the bottom, uppercase = White):
+{board}
+Last move: {last_move}
+Castling rights: {castling}
+{check}"""
+check_text = "You are in check."
+no_check_text = "You are not in check."
+no_last_move_text = "none"
+no_castling_text = "none"

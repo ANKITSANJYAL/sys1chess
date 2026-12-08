@@ -1,0 +1,72 @@
+# Dataset generation settings (not arena facts; those live in chess_v1.toml).
+#
+# Sizing rationale: fine-tuning compute is the constraint (421M Laya LoRA on an M4 Pro, MPS).
+# 20k positions -> about 32k rows -> about 42k training sequences per epoch (each question is
+# its own sequence), which keeps an epoch around an hour. The CLI's --positions overrides
+# `positions`. Every source and phase quota below scales with it.
+
+seed = 20261208
+positions = 20000
+
+[sources]
+# Share of positions from Lichess human games; the rest is Stockfish self-play at mixed skill
+# with random moves mixed in (messy boards like the arena's near-random baselines produce).
+lichess_fraction = 0.6
+lichess_month = "2026-11"          # falls back month by month if not published yet
+lichess_url = "https://database.lichess.org/standard/lichess_db_standard_rated_{month}.pgn.zst"
+# The monthly file is ~30 GB compressed. We STREAM it and stop after the games we need
+# (a few tens of MB), so nothing large is downloaded. Games read = positions needed / per_game
+# * oversample * band_slack; rating bands are then balanced so weak and strong play both appear.
+lichess_rating_bands = [0, 1200, 1600, 2000, 4000]
+lichess_min_plies = 10
+positions_per_game = 2
+oversample = 1.6                    # candidates collected per position kept (for phase quotas)
+band_slack = 2.0                    # extra games read so thin rating bands can still fill
+
+selfplay_skills = [0, 2, 5, 8, 12, 20]   # Stockfish "Skill Level", drawn per side per game
+selfplay_random_move_rate = 0.12         # chance any move is a uniformly random legal move
+selfplay_nodes = 3000                    # search per self-play move (fast, deliberately weak)
+selfplay_positions_per_game = 3
+max_plies = 200                          # arena ply cap
+
+[phases]
+# Target mix of game phases over all kept positions. Endgames are boosted: >90% of arena games
+# are draws by move limit, so converting won endgames is where a model separates.
+opening = 0.20
+middlegame = 0.45
+endgame = 0.35
+opening_max_ply = 20               # opening = ply < this AND non-pawn material >= opening_min_material
+opening_min_material = 56          # start position = 62 (N=B=3, R=5, Q=9, both sides)
+endgame_max_material = 26          # endgame = non-pawn material <= this
+
+[dedup]
+# Same position = same first four FEN fields (board, side, castling, en passant).
+max_per_position = 3
+# A position appears in ONE split only; train is preferred, then val, then test.
+exclusive_splits = true
+
+[splits]
+# Assigned per GAME (hash of game id + seed), never per position.
+train = 0.85
+val = 0.05
+test = 0.10
+
+[teacher]
+stockfish = "/opt/homebrew/bin/stockfish"
+depth = 10                          # fixed depth + 1 thread = reproducible (~0.34 s/pos/core)
+hash_mb = 32
+workers = 0                         # 0 = cpu count - 2
+# Soft-label temperature, in win-probability units (0.03 = 3 percentage points of win%).
+# p(move) ~ exp((v - v_best) / T). At 0.03 a move 10 points worse keeps ~4% of the best
+# move's weight; 30 points worse ~0.005%. Low on purpose: the arena SAMPLES from our
+# probabilities, so mass on blunders gets played.
+label_temperature = 0.03
+# Mate scores: v = 1 + mate_bonus / plies-to-mate (so faster mates win), and
+# v = -mate_bonus / plies for being mated.
+mate_bonus = 0.1
+
+[rows]
+subset_rate = 0.25                  # extra random-subset row for positions with <= 20 moves
+win_rate = 0.5                      # share of main rows carrying the win question (arena: every other move)
+win_label = "soft"                  # "soft" = Stockfish P(win) as the target; "hard" = P(win) >= 0.5
+instruction_variant_rate = 0.2      # share of questions using a hedged phrasing
