@@ -88,3 +88,54 @@ Goal: a fine-tuned System One decision model (Laya first, Julia-1 later) that pi
 - Stockfish's WDL is calibrated for Stockfish-level play. The arena's weak players draw over 90% of games by the move limit, so a P(win) of 1.0 will score badly on Win Brier there. This matters for calibration later.
 
 **Projection for `--positions 20000`**: about 15 minutes, about 37k rows, about 47k training sequences per epoch.
+
+---
+
+## Step 4: Tiebreak and the v1 dataset (2026-12-08). Done
+
+- Added a decided-position tiebreak to the teacher's values (TDD, `22720e7` → `191c69d`).
+  - Formula: v = winprob + 0.2 · |2·winprob(best) − 1|⁴ · tanh(cp/1000). All three numbers are config values.
+  - In balanced positions the labels are unchanged. In won positions +2000 now beats +1000 by 8.6× (it was 2.2×).
+  - Mates sit above every non-mate.
+- Rows now carry `start_fen`, `history` and per-move `cp` in `meta`, for the bench.
+- Pools shut down on SIGTERM. The first 20k build was stopped to add the meta fields, and its orphaned workers were killed.
+- `data/v1` (1,004 s):
+  - 20,000 positions: 17,103 train, 965 val, 1,932 test. 12,000 from Lichess (Nov 2026, 19,200 games streamed) and 8,000 from self-play.
+  - 36,968 rows: 3,859 full, 16,141 group, 16,141 final, 827 subset; 9,880 win questions.
+  - Phases: 4,210 opening, 9,663 middlegame, 6,127 endgame.
+  - Average top probability on main rows is 0.427 (0.396 before the tiebreak).
+
+## Step 5: Bench, arena simulator and play (2026-12-08). Done; baselines running
+
+- `arena_sim.py` follows the arena rules:
+  - seeded inverse-CDF sampling (reproduces every exported arena draw);
+  - shuffled options; two rounds above 20 moves; forced moves not asked;
+  - the win question every other move;
+  - automatic threefold and fifty-move draws, the 200-ply cap, legs with sides swapped;
+  - batch Elo from 1500, provisional under 20 matches.
+- `players.py` has five players:
+  - Laya through laya_mlx;
+  - Julia-1 through its own plain-torch `TransformerEngine` (its code was read first; the native router is not used);
+  - Stockfish at a skill level;
+  - the random mover;
+  - a human.
+- `bench.py` measures:
+  - top-1 agreement (argmax and sampled), ACPL, blunder rate, ECE and first-option bias on the test split;
+  - W/D/L with a Wilson CI and Win Brier against each opponent;
+  - batch Elo. It writes `runs/<dir>/<name>.json` and rebuilds `docs/RESULTS.md`.
+- `play.py`: a terminal game against any player, and `--uci` exposes a model as a UCI engine.
+- Base checkpoints are in `data/models/` (gitignored):
+  - `laya-typed-decisions` and `laya-multilingual`: `convaiinnovations/laya@ed6524f5`. These are the arena's Laya TD and Laya ML seats, torch names, which settles risk R4.
+  - `julia-1`: `SupersonicLabs/Julia-1@9c4e0c5`.
+- `laya==0.5.13` is installed from PyPI (the same version as vendor), so `vendor/` isn't even touched by build artifacts.
+
+## Step 6: First training run (2026-12-08). Running
+
+- RECON §b says the Studio can't do per-row options, so `train.py` composes upstream `laya.train`'s functions. It adds per-epoch validation on `val.jsonl`, best-epoch selection, patience 2, temperatures refit on validation, and the Studio checkpoint layout (`questions.json`, `laya_finetune.json`, a `fine_tuned` block).
+- The recipe:
+  - full fine-tune, because upstream has no LoRA; the Studio's Balanced LoRA is MLX-only;
+  - soft-ce loss with options shuffled;
+  - effective batch 64 (8 × 8 accumulation), learning rates 2.5e-5 (encoder) and 1e-4 (head);
+  - gradient checkpointing; at most 3 epochs.
+- Measured cost: about 0.3 s per training item on MPS, so about 3.6 hours per epoch; peak MPS memory about 10 GB.
+- The chain is baselines first, then `uv run python -m sys1chess.train --data data/v1 --run v1-first --epochs 3`. The log is in `runs/chain.log`.

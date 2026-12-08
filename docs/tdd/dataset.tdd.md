@@ -43,3 +43,41 @@ Three test mistakes were found and fixed during GREEN. None of them was a code b
 ## Known gaps
 - The schema is checked by a mirror of laya's checks, not by `laya.train.items_from_rows` itself, which needs torch and a tokenizer. That check happens in M3.
 - Self-play games are not bit-reproducible, because Stockfish's skill handicap uses its own randomness. The labels are reproducible.
+
+---
+
+# Round 2 (2026-12-08): tiebreak, bench and arena simulator, train.py
+
+| Stage | Commit | Command | Result |
+|---|---|---|---|
+| RED: tiebreak | `22720e7` | `uv run pytest -q` | 6 failed (`move_values`, `MATE_CP` and the config keys were missing) |
+| GREEN: tiebreak | `191c69d` | `uv run pytest -q` | 69 passed |
+| RED → GREEN: history and cp in rows, SIGTERM-safe pools | `2260e52` | `uv run pytest -q` | 1 failed → 70 passed |
+| RED: arena_sim, players, bench, play | `f77c99c` | `uv run pytest -q` | 4 collection errors (modules missing) |
+| GREEN: arena_sim, players, bench, play | `2fc028a` | `uv run pytest -q` | 104 passed; arena_sim 96%, players 92%, bench 70% and play 79% coverage (the misses are the CLI `main()`s) |
+| RED: train.py | `41865a7` | `uv run pytest -q tests/test_train.py` | collection error |
+| GREEN: train.py + build-fix | `d7a52a9` | `pytest tests/test_train.py` and a 64-row, 2-epoch smoke run | 7 passed; the smoke run keeps best epoch 1 (val 1.491 against base 1.616) and the result loads in laya_mlx |
+| RED → GREEN: JuliaPlayer | `5e737dd` | `uv run pytest -q` | 1 failed → 112 passed |
+
+Two corrections were made to the tests themselves during GREEN:
+- the won-position example moved to +1000/+2000, where win% actually saturates;
+- a forced-move fixture that was really stalemate was replaced.
+
+**build-fix (MPS out of memory in epoch 2).**
+- Root cause: validating inside `on_epoch_end` left the model in eval mode. `laya.train.train_model` calls `model.train()` only once, and transformers checkpoints only when `self.training` is true. So from epoch 2 on, training ran without gradient checkpointing (and without dropout).
+- Fix: `val_loss` restores train mode and empties the MPS cache.
+- A regression test was added.
+
+| # | Guarantee | Test |
+|---|---|---|
+| 14 | Tiebreak leaves balanced positions unchanged, prefers converting won positions (8.6× against 2.2×) and resisting in lost ones; a draw stays at 0.5; mates stay on top | `test_teacher.py::test_tiebreak_*` |
+| 15 | Rows rebuild the exact position (history included) and carry every move's centipawns | `test_rows_carry_history_and_centipawns_for_the_bench` |
+| 16 | **Sampling reproduces every exported arena draw** (u, p, chosen; 1,260 questions) | `test_arena_sim.py::test_sampling_reproduces_every_exported_arena_draw` |
+| 17 | Positions with 20 or fewer moves get one question over all legal moves; above 20, the arena's balanced round-1 groups, then a final over the sampled winners | `test_narrow_position_*`, `test_wide_position_is_two_rounds` |
+| 18 | Same seed gives the same game; options are shuffled per seed and ply; a first-slot bias is neutralised | `test_same_seed_*`, `test_options_are_shuffled_*`, `test_first_option_bias_*` |
+| 19 | Forced moves are not asked; the win question comes on the 1st, 3rd, 5th... asked move; ply cap, checkmate and threefold (at the actual third occurrence) end the game; legs swap colours | `test_forced_*`, `test_win_question_*`, `test_ply_cap_*`, `test_checkmate_*`, `test_threefold_*`, `test_match_pair_*` |
+| 20 | Elo: 100 points = 64%, start 1500, provisional under 20 matches, all-win records stay finite | `test_elo_*`, `test_ratings_*`, `test_all_wins_*` |
+| 21 | Players: Stockfish finds mate; the human re-prompts and can resign; Laya and Julia-1 answer every option and the win question | `test_players.py` |
+| 22 | Bench: an oracle gets top-1 1.0 and ACPL 0, a random mover doesn't; ECE, Wilson interval, cp cap; the report lists every run | `test_bench.py` |
+| 23 | UCI engine speaks the protocol and returns legal moves; a terminal game reaches a result | `test_play.py` |
+| 24 | train.py: soft cross-entropy, best epoch plus patience, Studio layout, validation restores train mode | `test_train.py` |
