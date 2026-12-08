@@ -55,7 +55,7 @@ def test_tiebreak_leaves_balanced_positions_alone():
 
 
 def test_tiebreak_prefers_converting_in_won_positions():
-    scores = {"crush": Cp(1500), "keep": Cp(600), "mate2": Mate(2), "mate5": Mate(5)}
+    scores = {"crush": Cp(2000), "keep": Cp(1000), "mate2": Mate(2), "mate5": Mate(5)}
     off = tc.move_values(scores, **{**TB, "tiebreak_weight": 0.0})
     p_off = tc.soft_labels({k: off[k] for k in ("crush", "keep")}, 0.03)
     assert p_off["crush"] / p_off["keep"] < 3                # the saturation problem

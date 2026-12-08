@@ -167,7 +167,8 @@ _TEACHER = None
 
 def _init_teacher(tcfg: dict):
     global _TEACHER
-    _TEACHER = Teacher(tcfg["stockfish"], tcfg["depth"], tcfg["hash_mb"], tcfg["mate_bonus"])
+    _TEACHER = Teacher(tcfg["stockfish"], tcfg["depth"], tcfg["hash_mb"], tcfg["mate_bonus"],
+                       tcfg["tiebreak_weight"], tcfg["tiebreak_scale"], tcfg["tiebreak_power"])
 
 
 def _analyse_job(args) -> Analysis:

@@ -61,8 +61,16 @@ workers = 0                         # 0 = cpu count - 2
 # move's weight; 30 points worse ~0.005%. Low on purpose: the arena SAMPLES from our
 # probabilities, so mass on blunders gets played.
 label_temperature = 0.03
-# Mate scores: v = 1 + mate_bonus / plies-to-mate (so faster mates win), and
-# v = -mate_bonus / plies for being mated.
+# Decided-position tiebreak: v = winprob(cp) + w * gate * tanh(cp / scale), where
+# gate = |2 * winprob(best move) - 1| ** power. ~0 in balanced positions (labels unchanged), ~1
+# once the game is decided, where win% saturates and every non-losing move would look equal. With
+# it, +2000 beats +1000 by ~8.6x instead of ~2.2x, so the labels teach converting won endgames and
+# resisting in lost ones (an arena draw at the 200-ply cap is half a point).
+tiebreak_weight = 0.2
+tiebreak_scale = 1000               # centipawns
+tiebreak_power = 4
+# Mate scores: v = 1 + tiebreak_weight + mate_bonus / plies-to-mate (faster mates higher, and
+# above any non-mate); being mated: v = -tiebreak_weight - mate_bonus / plies.
 mate_bonus = 0.1
 
 [rows]
