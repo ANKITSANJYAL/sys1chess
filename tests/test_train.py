@@ -29,6 +29,15 @@ def test_best_epoch_keeps_the_lowest_validation_loss_and_stops_on_patience():
     assert [h["epoch"] for h in best.history] == [1, 2, 3, 4]
 
 
+def test_validation_restores_train_mode():
+    """Regression: validating inside on_epoch_end left the model in eval mode, which disabled
+    gradient checkpointing for epoch 2+ and ran the MPS out of memory."""
+    import inspect
+    src = inspect.getsource(tr.main)
+    body = src[src.index("def val_loss"):src.index("base_val = val_loss()")]
+    assert "model.train(was_training)" in body and "finally" in body
+
+
 def _fake_checkpoint(path):
     (path / "tokenizer").mkdir(parents=True)
     (path / "tokenizer/tokenizer.json").write_text("{}")
