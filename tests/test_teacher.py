@@ -40,6 +40,52 @@ def test_restrict_renormalises_over_subset():
     assert r == pytest.approx({"b": 2 / 3, "c": 1 / 3})
 
 
+# ---------------------------------------------------------------- decided-position tiebreak
+
+TB = dict(mate_bonus=0.1, tiebreak_weight=0.2, tiebreak_scale=1000, tiebreak_power=4)
+Cp, Mate = chess.engine.Cp, chess.engine.Mate
+
+
+def test_tiebreak_leaves_balanced_positions_alone():
+    scores = {"a": Cp(30), "b": Cp(0), "c": Cp(-60)}
+    with_tb = tc.move_values(scores, **TB)
+    without = tc.move_values(scores, **{**TB, "tiebreak_weight": 0.0})
+    for k in scores:
+        assert with_tb[k] == pytest.approx(without[k], abs=2e-4)
+
+
+def test_tiebreak_prefers_converting_in_won_positions():
+    scores = {"crush": Cp(1500), "keep": Cp(600), "mate2": Mate(2), "mate5": Mate(5)}
+    off = tc.move_values(scores, **{**TB, "tiebreak_weight": 0.0})
+    p_off = tc.soft_labels({k: off[k] for k in ("crush", "keep")}, 0.03)
+    assert p_off["crush"] / p_off["keep"] < 3                # the saturation problem
+    v = tc.move_values(scores, **TB)
+    p = tc.soft_labels({k: v[k] for k in ("crush", "keep")}, 0.03)
+    assert p["crush"] / p["keep"] > 5                       # fixed by the tiebreak
+    assert v["mate2"] > v["mate5"] > v["crush"] > v["keep"]   # mates still on top
+
+
+def test_tiebreak_prefers_resistance_in_lost_positions():
+    v = tc.move_values({"hold": Cp(-600), "collapse": Cp(-1500), "mated": Mate(-3)}, **TB)
+    p = tc.soft_labels(v, 0.03)
+    assert p["hold"] / p["collapse"] > 5
+    assert v["collapse"] > v["mated"]
+
+
+def test_tiebreak_keeps_draw_at_one_half():
+    v = tc.move_values({"draw": Cp(0), "win": Cp(900)}, **TB)
+    assert v["draw"] == pytest.approx(0.5)
+
+
+def test_analysis_carries_centipawns(stockfish_path):
+    board = chess.Board("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")
+    with tc.Teacher(stockfish_path, depth=8, **TB) as t:
+        a = t.analyse(board)
+    assert set(a.cp) == set(a.values)
+    assert a.cp["Qxf7#"] >= tc.MATE_CP - 1                 # mate reported as a huge cp
+    assert a.cp["Qxf7#"] == max(a.cp.values())
+
+
 def test_engine_scores_every_legal_move(stockfish_path):
     board = chess.Board("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")
     with tc.Teacher(stockfish_path, depth=8) as t:

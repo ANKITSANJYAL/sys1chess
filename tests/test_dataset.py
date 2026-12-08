@@ -329,6 +329,11 @@ def test_build_duplicate_cap_and_no_position_in_two_splits(built, dcfg):
     assert 1 <= len(by_key[after_e4]) <= dcfg["dedup"]["max_per_position"]
 
 
+def test_tiebreak_settings_are_in_the_dataset_config(dcfg):
+    t = dcfg["teacher"]
+    assert t["tiebreak_weight"] > 0 and t["tiebreak_scale"] > 0 and t["tiebreak_power"] >= 1
+
+
 def test_build_meta_reports_mix(built):
     _, meta = built
     assert sum(meta["counts"]["positions"].values()) == 400
