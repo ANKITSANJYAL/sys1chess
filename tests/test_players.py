@@ -143,3 +143,12 @@ def test_torch_backend_matches_mlx(fmt):
         with pl.make_player(f"laya-mlx:{BASE}") as m:
             pm = m.answer(state, qs)["move"]
         assert max(abs(pt[k] - pm[k]) for k in pt) < 0.01
+
+
+def test_apple_only_dependencies_are_marked_darwin():
+    """`uv sync` on a Linux GPU pod must not try to install MLX."""
+    import tomllib
+    deps = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]["dependencies"]
+    for name in ("mlx", "laya-mlx"):
+        (dep,) = [d for d in deps if d.split(">")[0].split("=")[0].split(";")[0].strip() == name]
+        assert "sys_platform == 'darwin'" in dep, dep

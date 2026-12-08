@@ -136,6 +136,8 @@ def parse_args(argv=None):
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-rows", type=int, default=None, help="smoke runs: cap train/val rows")
     ap.add_argument("--device", default="auto")
+    ap.add_argument("--no-tf32", dest="tf32", action="store_false",
+                    help="keep strict fp32 matmuls on CUDA (default: TF32 on, ~2x faster on A100/H100)")
     return ap.parse_args(argv)
 
 
@@ -145,6 +147,32 @@ def train_config(args):
                        encoder_lr=args.encoder_lr, head_lr=args.head_lr, loss="soft-ce",
                        shuffle_options=("choice",), seed=args.seed, gradient_checkpointing=True,
                        log_every=50)
+
+
+def configure_matmul(dev_type: str, tf32: bool, torch=None) -> bool:
+    """On CUDA, let fp32 matmuls use TF32 tensor cores (~2x on A100/H100, ~1e-3 relative error).
+    Upstream laya.train trains in fp32 with no autocast. Returns whether TF32 is on."""
+    if dev_type != "cuda" or not tf32:
+        return False
+    if torch is None:
+        import torch
+    torch.set_float32_matmul_precision("high")
+    return True
+
+
+def peak_device_memory(dev_type: str, sampled_peak: int, torch=None) -> dict:
+    """Peak accelerator memory for training.json: CUDA has exact counters; MPS only a sampled
+    driver figure (from _PeakMemory)."""
+    if torch is None:
+        import torch
+    gb = lambda b: round(b / 2 ** 30, 2)
+    if dev_type == "cuda":
+        return {"peak_device_gb": gb(torch.cuda.max_memory_allocated()),
+                "peak_device_reserved_gb": gb(torch.cuda.max_memory_reserved()),
+                "peak_device_metric": "cuda max_memory_allocated"}
+    if dev_type == "mps":
+        return {"peak_device_gb": gb(sampled_peak), "peak_device_metric": "mps driver_allocated_memory (sampled)"}
+    return {"peak_device_gb": None, "peak_device_metric": dev_type}
 
 
 class _PeakMemory:
@@ -157,7 +185,7 @@ class _PeakMemory:
     def _run(self, period):
         import torch
         while not self._stop.is_set():
-            if torch.backends.mps.is_available():
+            if not torch.cuda.is_available() and torch.backends.mps.is_available():
                 self.peak = max(self.peak, torch.mps.driver_allocated_memory())
             self._stop.wait(period)
 
@@ -200,6 +228,7 @@ def main(argv=None):
     torch.manual_seed(args.seed)
 
     dev = resolve_device(args.device)
+    tf32 = configure_matmul(dev.type, args.tf32)
     model, tok, cfg = load_checkpoint(str(args.base))
     model.to(dev)
     max_len, head_max_len = cfg.get("max_len", 512), cfg.get("head_max_len", 192)
@@ -225,6 +254,8 @@ def main(argv=None):
             model.train(was_training)
             if dev.type == "mps":
                 torch.mps.empty_cache()
+            elif dev.type == "cuda":
+                torch.cuda.empty_cache()
 
     base_val = val_loss()
     print(f"base model val loss {base_val:.4f}", flush=True)
@@ -253,7 +284,8 @@ def main(argv=None):
     hp = {k: getattr(cfg_train, k) for k in ("epochs", "micro_batch", "grad_accum", "encoder_lr", "head_lr",
                                               "min_lr", "weight_decay", "grad_clip", "loss", "shuffle_options",
                                               "seed", "gradient_checkpointing")}
-    hp.update(patience=args.patience, max_len=max_len, head_max_len=head_max_len, method="full fine-tune")
+    hp.update(patience=args.patience, max_len=max_len, head_max_len=head_max_len, method="full fine-tune",
+              tf32=tf32)
     summary = {
         "run_id": run_id, "base_model": args.base_id, "base_dir": str(args.base),
         "data": str(args.data), "dataset_sha256": dataset_sha256(args.data),
@@ -263,7 +295,7 @@ def main(argv=None):
         "base_val_loss": base_val, "history": tracker.history, "early_stop": stopped,
         "train_seconds": round(train_seconds, 1),
         "wall_seconds": round(time.time() - t0, 1),
-        "peak_mps_driver_gb": round(mem.peak / 2 ** 30, 2),
+        **peak_device_memory(dev.type, mem.peak),
         "peak_rss_gb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2 ** 30, 2),
         "temperature": fitted["temperature"], "temperature_by_options": fitted["temperature_by_options"],
         "calibration": report, "device": str(dev),
@@ -274,7 +306,7 @@ def main(argv=None):
     shutil.rmtree(best_dir)
     (run_dir / "training.json").write_text(json.dumps(summary, indent=2, default=str))
     print(json.dumps({k: summary[k] for k in ("best_epoch", "best_val_loss", "base_val_loss", "train_seconds",
-                                              "peak_mps_driver_gb", "peak_rss_gb")}, indent=1))
+                                              "peak_device_gb", "peak_rss_gb")}, indent=1))
     print(f"wrote {run_dir}/model and {run_dir}/training.json")
 
 

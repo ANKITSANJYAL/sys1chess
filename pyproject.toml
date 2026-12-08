@@ -7,8 +7,8 @@ dependencies = [
     "chess>=1.11",
     "huggingface-hub>=1.33.0",
     "laya==0.5.13",
-    "laya-mlx>=0.12.0",
-    "mlx>=0.32.5",
+    "laya-mlx>=0.12.0; sys_platform == 'darwin'",
+    "mlx>=0.32.5; sys_platform == 'darwin'",
     "zstandard>=0.23",
 ]
 

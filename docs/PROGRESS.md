@@ -129,7 +129,7 @@ Goal: a fine-tuned System One decision model (Laya first, Julia-1 later) that pi
   - `julia-1`: `SupersonicLabs/Julia-1@9c4e0c5`.
 - `laya==0.5.13` is installed from PyPI (the same version as vendor), so `vendor/` isn't even touched by build artifacts.
 
-## Step 6: First training run (2026-12-08). Running
+## Step 6: First training run (2026-12-08). Stopped locally, moved to Runpod
 
 - RECON §b says the Studio can't do per-row options, so `train.py` composes upstream `laya.train`'s functions. It adds per-epoch validation on `val.jsonl`, best-epoch selection, patience 2, temperatures refit on validation, and the Studio checkpoint layout (`questions.json`, `laya_finetune.json`, a `fine_tuned` block).
 - The recipe:
@@ -139,3 +139,31 @@ Goal: a fine-tuned System One decision model (Laya first, Julia-1 later) that pi
   - gradient checkpointing; at most 3 epochs.
 - Measured cost: about 0.3 s per training item on MPS, so about 3.6 hours per epoch; peak MPS memory about 10 GB.
 - The chain is baselines first, then `uv run python -m sys1chess.train --data data/v1 --run v1-first --epochs 3`. The log is in `runs/chain.log`.
+- Stopped on the user's request before training started: the Mac ran low on memory. Only the
+  random-mover baseline finished (`runs/baseline/random-mover.json`); the laya-td-base bench was
+  killed partway and saved nothing. Baselines and training move to a rented GPU (step 7).
+
+## Step 7: Move compute to Runpod (2026-12-08). In progress
+
+- Plan (user chose option C, Community Cloud): one A100 SXM 80GB pod at $1.39/hr (live catalog read,
+  stock HIGH). Run the three baselines, train on v1 (control) and on v2 (100k positions), and bench
+  both on the v1 test split. Estimate ~8.5-10.5 GPU-hours, ~$12-14.50.
+- Size check: fine-tuning keeps the base's 421.3M parameters (843 MB fp16). systemonemodels.ai states
+  no parameter cap for publishing or the chess arena. Its CPU serving runs models up to ~2.5B params
+  (/docs/engine), and hosted files are limited to 50 GB per file and per namespace (/docs/api).
+- `data/v2` (100k positions, same seed/config as v1) is building locally on CPU (`data/v2_build.log`).
+  Before training, check that no v1 test position is in v2 train.
+- CUDA changes (TDD; RED 789c467):
+  - `players.pick_device()` picks cuda > mps > cpu; `laya_backend()` picks mlx on macOS, torch
+    elsewhere. `laya:<dir>` chooses automatically; `laya-torch:` and `laya-mlx:` force a backend.
+    On the base checkpoint, torch and mlx agree to within 0.01 (measured max diff ~0.002).
+  - JuliaPlayer defaults to the auto device. On CUDA its engine uses bf16 autocast, so pod numbers
+    can differ slightly from the Mac.
+  - `train.py`: TF32 matmuls on CUDA by default (`--no-tf32` turns them off; recorded as
+    `hyperparameters.tf32`). Generic `peak_device_gb` / `peak_device_metric` replace
+    `peak_mps_driver_gb` (exact on CUDA, sampled on MPS). Frees the CUDA cache after validation.
+  - `mlx` and `laya-mlx` are macOS-only in pyproject. The Linux lock resolves torch 2.15 with CUDA 13
+    wheels, so the pod needs a host with CUDA >= 13.0.
+  - 121 tests pass.
+- Next: write `scripts/runpod_setup.sh`, finish v2, create the pod, run, copy `runs/` back,
+  terminate the pod.

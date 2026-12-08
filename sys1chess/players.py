@@ -1,5 +1,6 @@
 """Players for arena_sim, bench and play: a System One checkpoint (Laya), Stockfish at a skill
 level, the random mover and a human at the terminal."""
+import importlib.util
 import sys
 import warnings
 from pathlib import Path
@@ -12,7 +13,27 @@ from .arena_sim import RandomPlayer, Resign
 DEFAULT_STOCKFISH = "/opt/homebrew/bin/stockfish"
 
 __all__ = ["RandomPlayer", "Resign", "StockfishPlayer", "HumanPlayer", "LayaPlayer", "JuliaPlayer",
-           "make_player"]
+           "make_player", "pick_device", "laya_backend"]
+
+
+def pick_device(torch=None) -> str:
+    """cuda (Runpod) > mps (Apple silicon) > cpu."""
+    if torch is None:
+        import torch
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def laya_backend(platform: str | None = None, has_mlx: bool | None = None) -> str:
+    """laya_mlx (what the Studio runs) on macOS when installed; upstream torch `laya` elsewhere."""
+    platform = sys.platform if platform is None else platform
+    if has_mlx is None:
+        has_mlx = importlib.util.find_spec("laya_mlx") is not None
+    return "mlx" if platform == "darwin" and has_mlx else "torch"
 
 
 class _Closing:
@@ -76,21 +97,24 @@ class HumanPlayer(_Closing):
 
 
 class LayaPlayer(_Closing):
-    """A local System One (Laya) checkpoint. Uses laya_mlx on Apple silicon (what the Studio uses),
-    or upstream torch `laya` with backend="torch"."""
+    """A local System One (Laya) checkpoint. backend="auto" uses laya_mlx on Apple silicon (what the
+    Studio uses) and upstream torch `laya` elsewhere (CUDA on Runpod). Both return the same answer
+    shape and agree to ~0.002 on probabilities (tests/test_players.py::test_torch_backend_matches_mlx)."""
     asks_questions = True
 
-    def __init__(self, path, name: str | None = None, backend: str = "mlx", device: str = "mps"):
+    def __init__(self, path, name: str | None = None, backend: str = "auto", device: str = "auto"):
         self.path = Path(path)
         self.name = name or self.path.name
+        self.backend = laya_backend() if backend == "auto" else backend
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            if backend == "mlx":
+            if self.backend == "mlx":
                 import laya_mlx
                 self.agent = laya_mlx.load(str(self.path))
             else:
                 import laya
-                self.agent = laya.load(str(self.path), device=device)
+                self.device = pick_device() if device == "auto" else device
+                self.agent = laya.load(str(self.path), device=self.device)
 
     def answer(self, state, questions):
         out = self.agent.predict(state, questions)["answers"]
@@ -113,12 +137,14 @@ class JuliaPlayer(_Closing):
     TransformerEngine in the checkpoint's own `julia` package. Its `load_model` goes through a
     router with native code, which is not used (or downloaded). The checkpoint folder is appended
     LAST to sys.path so nothing in it can shadow an installed module. Note: Julia's typed API shows
-    the model only the option descriptions ("knight g1-f3"), not "key: description"."""
+    the model only the option descriptions ("knight g1-f3"), not "key: description". On CUDA its
+    engine runs under bf16 autocast; on MPS/CPU in fp32."""
     asks_questions = True
 
-    def __init__(self, path, name: str | None = None, device: str = "mps"):
+    def __init__(self, path, name: str | None = None, device: str = "auto"):
         root = Path(path).resolve()
         self.name = name or root.name
+        device = pick_device() if device == "auto" else device
         if str(root) not in sys.path:
             sys.path.append(str(root))
         with warnings.catch_warnings():
@@ -138,7 +164,8 @@ class JuliaPlayer(_Closing):
 
 
 def make_player(spec: str, stockfish_path: str | None = None, name: str | None = None):
-    """random | human | stockfish:<skill> | laya:<dir> | julia:<dir> | <Laya checkpoint dir>"""
+    """random | human | stockfish:<skill> | laya:<dir> | laya-torch:<dir> | laya-mlx:<dir> | julia:<dir>
+    | <Laya checkpoint dir>. laya:<dir> picks the backend automatically (mlx on macOS, torch elsewhere)."""
     kind, _, arg = spec.partition(":")
     if spec == "random":
         return RandomPlayer(name or "random")
@@ -146,10 +173,10 @@ def make_player(spec: str, stockfish_path: str | None = None, name: str | None =
         return HumanPlayer(name or "human")
     if kind == "stockfish":
         return StockfishPlayer(int(arg), path=stockfish_path, name=name)
-    if kind == "laya":
-        return LayaPlayer(arg, name=name)
+    if kind in ("laya", "laya-torch", "laya-mlx"):
+        return LayaPlayer(arg, name=name, backend={"laya": "auto"}.get(kind, kind.removeprefix("laya-")))
     if kind == "julia":
         return JuliaPlayer(arg, name=name)
     if Path(spec).is_dir():
         return LayaPlayer(spec, name=name)
-    raise ValueError(f"unknown player {spec!r}: use random, human, stockfish:<0-20> or laya:<dir>")
+    raise ValueError(f"unknown player {spec!r}: use random, human, stockfish:<0-20>, laya[-torch|-mlx]:<dir> or julia:<dir>")
