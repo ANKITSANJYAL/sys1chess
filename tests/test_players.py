@@ -1,0 +1,73 @@
+"""players: random mover, Stockfish at a skill level, human, and a System One checkpoint."""
+from pathlib import Path
+
+import chess
+import pytest
+
+from sys1chess import arena_sim as ar
+from sys1chess import board_text as bt
+from sys1chess import players as pl
+
+BASE = Path(__file__).parents[1] / "data/models/laya-typed-decisions"
+
+
+def test_random_player_is_uniform(fmt):
+    q = bt.move_question([("e4", "pawn e2-e4"), ("d4", "pawn d2-d4"), ("c4", "pawn c2-c4")], fmt)
+    out = pl.RandomPlayer().answer("state", {"move": q})
+    assert out["move"] == pytest.approx({"e4": 1 / 3, "d4": 1 / 3, "c4": 1 / 3})
+    assert pl.RandomPlayer().win("state", {}) == 0.5
+
+
+def test_stockfish_player_plays_legal_moves_and_finds_mate(stockfish_path):
+    board = chess.Board("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")
+    with pl.StockfishPlayer(skill=20, path=stockfish_path) as strong:
+        assert board.san(strong.pick(board)) == "Qxf7#"
+    with pl.StockfishPlayer(skill=0, path=stockfish_path) as weak:
+        for _ in range(5):
+            assert weak.pick(board) in board.legal_moves
+    assert pl.StockfishPlayer.name_for(3) == "stockfish-3"
+
+
+def test_human_player_reprompts_until_legal_and_accepts_san_or_uci():
+    board = chess.Board()
+    said = []
+    inputs = iter(["zz", "e5", "e2e4"])
+    h = pl.HumanPlayer(input_fn=lambda prompt: next(inputs), output_fn=said.append)
+    assert h.pick(board) == chess.Move.from_uci("e2e4")
+    assert sum("not a legal move" in s for s in said) == 2
+    inputs = iter(["Nf3"])
+    h = pl.HumanPlayer(input_fn=lambda prompt: next(inputs), output_fn=said.append)
+    assert h.pick(board) == chess.Move.from_uci("g1f3")
+
+
+def test_human_can_resign():
+    h = pl.HumanPlayer(input_fn=lambda prompt: "resign", output_fn=lambda s: None)
+    with pytest.raises(ar.Resign):
+        h.pick(chess.Board())
+
+
+def test_make_player_specs(stockfish_path):
+    assert isinstance(pl.make_player("random"), pl.RandomPlayer)
+    sf = pl.make_player("stockfish:6", stockfish_path=stockfish_path)
+    assert isinstance(sf, pl.StockfishPlayer) and sf.skill == 6 and sf.name == "stockfish-6"
+    sf.close()
+    assert isinstance(pl.make_player("human"), pl.HumanPlayer)
+    with pytest.raises(ValueError):
+        pl.make_player("nonsense:1")
+
+
+@pytest.mark.skipif(not BASE.exists(), reason="base checkpoint not downloaded (see docs/RESULTS.md)")
+def test_laya_player_answers_every_option_and_the_win_question(fmt):
+    board = chess.Board("r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 6 5")
+    opts = bt.option_labels(board)
+    groups = bt.split_into_groups(opts, 20, __import__("random").Random(0))
+    qs = {f"move.{i}": bt.move_question(g, fmt) for i, g in enumerate(groups)}
+    with pl.LayaPlayer(BASE, name="laya-td") as p:
+        out = p.answer(bt.state_text(board, fmt), qs)
+        for qid, q in qs.items():
+            assert set(out[qid]) == set(q["criteria"])
+            assert sum(out[qid].values()) == pytest.approx(1.0, abs=1e-3)
+        w = p.win(bt.state_text(board, fmt), bt.win_question(board, fmt))
+        assert 0.0 <= w <= 1.0
+        g = ar.play_game(p, pl.RandomPlayer(), fmt, seed="laya", max_plies=6)
+        assert g["plies"] == 6
